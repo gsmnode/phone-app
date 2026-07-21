@@ -1,123 +1,155 @@
-# gsmnode
+# gsmnode — Phone App (Flutter / Android)
 
-Turn Android phones into a programmable SMS gateway, controlled through a web UI
-and a REST API — inspired by [android-sms-gateway](https://docs.sms-gate.app/).
-
-Brand + design system live in
-[`Design/SMS Gateway logo design/`](Design/SMS%20Gateway%20logo%20design/) —
-signal-green `#2E9E6B` on ink, Space Grotesk (display) · IBM Plex Sans (body) ·
-JetBrains Mono (code/labels), the lowercase `gsm`+`node` wordmark, and the
-two-arrow routing mark. All three UI surfaces implement it (the Web App and API
-panel share a persisted light/dark toggle, `localStorage` key `gsmnode-theme`,
-`data-gsm-theme` attribute; the Phone Agent follows the system theme).
-
-The application surfaces sit in front of a shared PocketBase. **The API Server
-is the only component that talks to PocketBase**; every other surface talks only
-to the API Server.
+The gateway console on your phone: a **mobile mirror of the Web App**. Same
+screens, same API, same design system — Devices, Send, Calls, Messages, Inbox,
+Webhooks and Settings (including the Users / Organizations / Integrations
+administration).
 
 ```
-┌────────────┐        ┌──────────────────┐        ┌──────────────┐
-│  Web App   │───────►│                  │───────►│              │
-│ (Vue/Go)   │        │   API Server     │        │  PocketBase  │
-├────────────┤        │     (Go)         │        │ 10.2.1.10:   │
-│Phone Agent │───────►│                  │───────►│    8028      │
-│ (Flutter)  │        └──────────────────┘        └──────────────┘
-└────────────┘
+Phone App ──► API Server (:8080) ──► PocketBase
 ```
 
-Two distinct phone-side surfaces, deliberately kept separate:
+> **Not the same thing as [`../Phone Agent/`](../Phone%20Agent/).** The Phone
+> Agent *controls the phone* — it sends and receives SMS/MMS and places calls on
+> behalf of the gateway. This app *controls the gateway*: it is the Web App's UI,
+> on a phone. The two are installed separately and can sit side by side on one
+> device.
 
-- **Phone Agent** — *controls the phone*: sends/receives SMS & MMS and
-  makes/receives calls on behalf of the gateway.
-- **Phone App** — *not started yet*: will be a mobile mirror of the Web App,
-  with the same functionality.
+Like every other surface, it talks **only** to the API Server, never to
+PocketBase.
 
-## Surfaces
+## Prerequisites
 
-| Folder | Stack | Port | Status |
-|---|---|---|---|
-| [`API Server/`](API%20Server/) | Go | `:8080` | ✅ Built & verified (live E2E) |
-| [`Web App/`](Web%20App/) | Go BFF + Vue 3 + Tailwind | `:8090` | ✅ Built & verified |
-| [`Phone Agent/`](Phone%20Agent/) | Flutter (Android) | — | ✅ Built & run on a real device; foreground service + delivery reports |
-| [`Phone App/`](Phone%20App/) | Flutter (planned) | — | ⏳ Empty placeholder — mobile mirror of the Web App |
-| [`Home Assistant Plugin/`](Home%20Assistant%20Plugin/) | HA custom component (Python) | — | ✅ `notify.gsmnode` service; flow validated |
+1. **Flutter SDK** (stable) — https://docs.flutter.dev/get-started/install/windows
+2. **JDK 17+**
+3. **Android SDK** (via Android Studio or `flutter doctor --android-licenses`)
+4. A running **API Server** reachable from the phone
 
-## PocketBase collections
+## Set up & run
 
-Managed by `API Server/scripts/setup-pocketbase.mjs` (idempotent):
+```powershell
+flutter pub get
+flutter devices                # confirm your phone or emulator is listed
+flutter run
+```
 
-- `users` — auth (existing default collection) + `role, organization, pluginSettings`
-- `organizations` — `name, pluginSettings` (tenants; `pluginSettings` holds the org layer of the plugin cascade)
-- `devices` — `device_id, name, platform, app_version, push_token, auth_token, status, last_seen_at, owner`
-- `messages` — `phone_numbers, text_message, type (sms/call/data/mms), sim_number, status, error, data_payload, data_port, subject, attachments, encrypted, schedule_at, sent_at, delivered_at, device, owner`
-- `inbox` — `phone_number, message, type (sms/data/mms), received_at, sim_slot, data_payload, data_port, subject, attachments, encrypted, device, owner`
-- `calls` — `phone_number, direction, status, sim_slot, duration, started_at, device, owner`
-- `webhooks` — `event, url, device, owner`
+The Gradle **wrapper** is not committed. If `gradlew` / `gradle-wrapper.jar` are
+missing, regenerate the platform files in place — it leaves `lib/` and
+`pubspec.yaml` alone:
 
-Collections are locked to superuser access; the API Server enforces per-user
-ownership in application logic.
+```powershell
+flutter create . --org app.gsmnode --project-name console --platforms=android
+```
 
-## Run order
+> The application id is **`app.gsmnode.console`**, deliberately distinct from the
+> Phone Agent's `app.gsmnode.phone` so both can be installed at once. It is
+> derived from `--org` + `--project-name` at create time, so the Dart package
+> name in `pubspec.yaml` is kept as `console` to match — renaming either one
+> changes the installed app's identity.
 
-1. **PocketBase** — already running at `http://10.2.1.10:8028`.
-2. **API Server** (`:8080`):
-   ```powershell
-   cd "API Server"
-   Copy-Item .env.example .env   # fill in PB_ADMIN_* and JWT_SECRET
-   node scripts/setup-pocketbase.mjs           # one-time schema setup
-   node scripts/create-user.mjs you@example.com "password" "Your Name"
-   ./scripts/Run-ApiServer.ps1
-   ```
-3. **Web App** (`:8090`):
-   ```powershell
-   cd "Web App"; ./server/Run-WebApp.ps1
-   ```
-   Open http://localhost:8090 and sign in.
-4. **Phone Agent** — see [`Phone Agent/README.md`](Phone%20Agent/README.md) (install
-   Flutter + JDK 17, `flutter create`, copy `android_overlay/`, `flutter run`).
+On first launch, open **Server settings** on the sign-in screen and enter the API
+Server URL, then sign in with the user you created via
+`../API Server/scripts/create-user.mjs`.
 
-## Message lifecycle
+- Emulator → host: `http://10.0.2.2:8080`
+- Physical phone → the host's LAN IP, e.g. `http://10.2.1.101:8080`
 
-`Pending` → (device pulls) `Processed` → `Sent` → `Delivered` · or `Failed`.
+The URL is remembered, and can be changed later under **Settings → Server**.
 
-## Webhooks
+## Screens
 
-Events `sms:received`, `sms:sent`, `sms:delivered`, `sms:failed`,
-`sms:data-received`, `mms:received`, `mms:downloaded`, `call:received`,
-`call:sent`, `call:failed` are POSTed to registered URLs as
-`{event, device_id, payload, created_at}`.
+Navigation lives in the drawer (the Web App's sidebar doesn't fit a phone); the
+order and grouping are carried over unchanged, API-status footer included.
 
-## Plugins & Email-to-SMS
-
-The API Server has a **plugin system** (built-in Go connectors + external HTTP
-plugins), managed by a superadmin in the panel's **Plugins** section or under
-`/api/admin/plugins*`. Built-in config persists to `plugins.json`. See
-[`API Server/internal/plugins/README.md`](API%20Server/internal/plugins/README.md).
-
-The first built-in is **Email-to-SMS** (modelled on
-[sms-gate.app](https://docs.sms-gate.app/services/email-to-sms/)): an email to
-`<phone>@<domain>` becomes an outbound SMS. Two intake modes:
-
-- **SMTP** — the plugin runs an SMTP server; the sender authenticates (AUTH PLAIN)
-  with their gsmnode login and the SMS is owned by that user.
-- **IMAP** — the plugin polls each user's own mailbox. Users connect their mailbox
-  in the Web App (**Settings → Integrations**), resolved through a
-  global → org → user cascade (`/api/integrations/email-to-sms`).
-
-Per-user settings are generic: a plugin declares the fields it accepts
-(`UserConfigurable`, or a `userConfig` block in an external plugin's manifest)
-and the cascade, the `/api/integrations*` endpoints and the Web App form are all
-derived from that declaration — no per-plugin API or UI code.
+- **Devices** — registered phones with live online/offline status, SIM slots and
+  last-seen; remove a device. Refreshes itself every 10s, because the status is
+  heartbeat-derived and changes with nobody looking.
+- **Send SMS** — queue an SMS, data SMS or MMS: multiple recipients, device and
+  SIM slot, optional end-to-end encryption. MMS attachments are picked from the
+  phone's photo/video library.
+- **Calls** — place a call on a device, and browse the call log filtered by
+  direction.
+- **Messages** — outbound history with live status, filterable by status.
+- **Inbox** — incoming SMS / data SMS / MMS, tabbed by type with counts. Inline
+  previews for image attachments and decoded data-SMS payloads.
+- **Webhooks** — register and delete callbacks for the gateway's events.
+- **Settings** — server URL, display name, E2E passphrase, password change,
+  theme (light / dark / system), and — for managers — Users and Organizations,
+  plus the schema-driven **Integrations** forms.
 
 ## End-to-end encryption
 
-Optional and opt-in: set a shared passphrase in the Web App (Settings) and Phone
-Agent (login). Message text and recipient numbers are then AES-256-GCM encrypted in
-the browser/phone before they reach the API Server, which stores only ciphertext.
-See [`API Server/README.md`](API%20Server/README.md) for the wire format.
+Set the passphrase under **Settings → End-to-end encryption**. It is stored on
+this device only and never sent anywhere. `services/crypto_service.dart`
+implements the same scheme as the Web App's `crypto.js` and the Phone Agent's
+`crypto_service.dart` — PBKDF2-HMAC-SHA256 (150 000 iterations) into AES-256-GCM,
+wrapped as `gsmenc:v1:` + base64(salt‖iv‖ct) — so the three surfaces interoperate.
+Enter the *same* passphrase everywhere that must read the messages.
 
-## Per-surface docs
+Message text and recipient numbers are encrypted; MMS subjects, MMS attachments
+and data-SMS payloads deliberately are not, matching the other two surfaces.
 
-- [API Server README](API%20Server/README.md) — full endpoint reference, setup
-- [Web App README](Web%20App/README.md) — dev/build, pages
-- [Phone Agent README](Phone%20Agent/README.md) — Flutter build + native SMS wiring
+## Code layout
+
+```
+lib/
+  main.dart                     entry, bootstraps services, picks first screen
+  config.dart                   default API base + poll intervals
+  theme.dart                    gsmnode design tokens + Material theme
+  services/
+    storage.dart                persisted settings/session (shared_preferences)
+    api_client.dart             API Server HTTP client (/api, bearer token)
+    auth_store.dart             login state + the signed-in user
+    crypto_service.dart         AES-256-GCM + PBKDF2 (matches the Web App)
+    theme_controller.dart       light/dark/system preference
+  widgets/                      design-system pieces (cards, badges, selects…)
+  screens/
+    login_screen.dart           sign in + server URL
+    home_shell.dart             drawer navigation + app bar
+    …_screen.dart               one per Web App page
+    settings/                   users, organizations, integrations
+```
+
+## How it maps to the API
+
+Every screen is a straight port of a Web App view against the same endpoints:
+
+| Screen | Endpoints |
+|---|---|
+| Login | `POST /api/auth/login` |
+| Devices | `GET /api/devices`, `DELETE /api/devices/{id}` |
+| Send SMS | `GET /api/devices`, `POST /api/messages` |
+| Calls | `GET`/`POST /api/calls` |
+| Messages | `GET /api/messages?status=` |
+| Inbox | `GET /api/inbox` |
+| Webhooks | `GET`/`POST /api/webhooks`, `DELETE /api/webhooks/{id}` |
+| Settings | `PATCH /api/auth/me`, `POST /api/auth/change-password` |
+| Users | `GET`/`POST /api/users`, `PATCH`/`DELETE /api/users/{id}` |
+| Organizations | `GET`/`POST /api/orgs`, `PATCH`/`DELETE /api/orgs/{id}` |
+| Integrations | `GET`/`PUT /api/integrations[/{name}]`, `POST …/health` |
+| API status dot | `GET /api/health` every 10s |
+
+## Build notes
+
+Two Android settings in `android/gradle.properties` are load-bearing here:
+
+- `kotlin.incremental=false` — Kotlin's incremental compiler stores source paths
+  relative to the project and throws when a plugin's sources live on another
+  drive. The pub cache is on `C:` and this repo is on `E:`, which is exactly that
+  case.
+- `android.builtInKotlin=false` (the Flutter template default) — needed by the
+  plugins in use. It also rules out `file_picker`, whose current release skips
+  applying the Kotlin Gradle Plugin under AGP 9 and then fails to link; hence
+  `image_picker` for MMS attachments.
+
+`INTERNET` is declared in the main manifest, not just the debug one — the app is
+nothing but an API client, so release builds need it too.
+
+## Known gaps vs the Web App
+
+- **MMS attachments are media-only.** The browser's file input takes anything;
+  here you pick from the photo/video library. See the build note above.
+- **Inbox attachments are viewed, not downloaded.** Images render inline;
+  anything else is listed by name. There is no "save to device" yet.
+- **The superadmin Plugins panel is not mirrored** — it lives in the API Server's
+  own panel, and the Web App doesn't carry it either.
